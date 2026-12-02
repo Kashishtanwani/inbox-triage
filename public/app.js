@@ -1,18 +1,44 @@
 'use strict';
 
 const TYPE_ORDER = ['complaints', 'payments', 'receipts'];
-const TYPE_COLORS = {
-  complaints: '#ff7a6b',
-  payments: '#5b8cff',
-  receipts: '#34d8a6'
+
+const TYPE_META = {
+  complaints: { label: 'Complaints', color: '#ff6c4c' },
+  payments: { label: 'Payments', color: '#8b6cf6' },
+  receipts: { label: 'Receipts', color: '#34d399' }
 };
-const AOV_ROWS = [
-  ['aov-1', 'Under ₹500'],
-  ['aov-2', '₹500–2,000'],
-  ['aov-3', '₹2,000–5,000'],
-  ['aov-4', '₹5,000–10,000'],
-  ['aov-5', '₹10,000+']
-];
+
+const SUB_CATEGORIES = {
+  complaints: [
+    'Delivery & shipping',
+    'Damaged item',
+    'Wrong item',
+    'Billing & charges',
+    'Refunds & returns',
+    'Account access',
+    'Staff & service',
+    'Product quality',
+    'Cancellation',
+    'Other query'
+  ],
+  payments: [
+    'Payment failed',
+    'Payment pending',
+    'Duplicate charge',
+    'Chargeback',
+    'Refund status',
+    'Payment confirmation',
+    'Other payment'
+  ],
+  receipts: [
+    'GST invoice',
+    'Invoice correction',
+    'Payment receipt',
+    'Refund receipt',
+    'Duplicate receipt',
+    'Other receipt'
+  ]
+};
 
 const store = {
   emails: [],
@@ -20,15 +46,19 @@ const store = {
   simulation: { running: true, speed: 1 },
   search: '',
   reviewOnly: false,
+  categoryFilter: null,
   selectedId: null,
-  connected: false
+  connected: false,
+  lastEmailId: null
 };
 
-const els = { counts: {}, bodies: {} };
+const els = { counts: {}, destBodies: {}, destHeads: {}, destinations: {} };
 let stateLoaded = false;
 let openedOnce = false;
 let searchTimer = null;
 let toastTimer = null;
+let flowRaf = null;
+let flowObserver = null;
 
 document.addEventListener('DOMContentLoaded', init);
 
@@ -37,28 +67,42 @@ function init() {
   bindEvents();
   loadState().finally(connectStream);
   window.setInterval(updateRelativeTimes, 30000);
+  window.addEventListener('resize', scheduleFlowDraw);
+
+  if ('ResizeObserver' in window && els.flowCanvas) {
+    flowObserver = new ResizeObserver(() => scheduleFlowDraw());
+    flowObserver.observe(els.flowCanvas);
+  }
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(scheduleFlowDraw).catch(() => {});
+  }
 }
 
 function cacheElements() {
   const ids = [
-    'streamStatus', 'streamLabel', 'toggleBtn', 'toggleLabel', 'burstBtn', 'resetBtn',
-    'statTotal', 'statTotalSub', 'statComplaints', 'statComplaintsSub',
-    'statPayments', 'statPaymentsSub', 'statReceipts', 'statReceiptsSub',
-    'deltaComplaints', 'deltaPayments', 'deltaReceipts',
-    'usageValue', 'usageBar', 'donut', 'donutCenter', 'donutLegend', 'donutPill',
-    'aovBars', 'driverBars', 'sparkTotal', 'sparkComplaints', 'sparkPayments', 'sparkReceipts',
-    'notifyBtn', 'notifyDot', 'settingsBtn', 'workspaceBtn',
-    'ticker', 'tickerText', 'tickerTime', 'searchInput', 'reviewOnly', 'board',
+    'streamStatus', 'streamLabel', 'searchInput', 'notifyBtn', 'notifyDot', 'settingsBtn',
+    'statTotal', 'statHigh', 'statReview', 'statConfidence',
+    'toggleBtn', 'toggleLabel', 'burstBtn', 'resetBtn',
+    'lastRoute', 'flowCanvas', 'flowLines', 'flowLayer', 'flowSource', 'sourceCount',
+    'sourceStream', 'sourceOutlet', 'flowHub', 'hubRate',
+    'countComplaints', 'countPayments', 'countReceipts',
+    'destComplaints', 'destPayments', 'destReceipts',
+    'headComplaints', 'headPayments', 'headReceipts',
+    'resultCount', 'filterChip', 'filterLabel', 'clearFilter', 'reviewOnly', 'requestList',
     'backdrop', 'drawer', 'drawerType', 'drawerSubject', 'drawerAvatar',
     'drawerName', 'drawerEmail', 'drawerTime', 'drawerConfidence', 'drawerBar',
     'drawerBody', 'drawerGrid', 'closeDrawer', 'toast'
   ];
+
   for (const id of ids) els[id] = document.getElementById(id);
 
   for (const type of TYPE_ORDER) {
     const title = type.charAt(0).toUpperCase() + type.slice(1);
     els.counts[type] = document.getElementById('count' + title);
-    els.bodies[type] = document.getElementById('body' + title);
+    els.destBodies[type] = document.getElementById('dest' + title);
+    els.destHeads[type] = document.getElementById('head' + title);
+    els.destinations[type] = document.querySelector(`.destination[data-type="${type}"]`);
   }
 }
 
@@ -75,10 +119,11 @@ function bindEvents() {
 
   els.burstBtn.addEventListener('click', async () => {
     await postControl({ action: 'burst' });
-    showToast('Injecting 5 sample emails into the stream…', 'success');
+    showToast('Injecting 5 sample requests into the stream…', 'success');
   });
 
   els.resetBtn.addEventListener('click', async () => {
+    clearFilters();
     closeDrawer();
     await postControl({ action: 'reset' });
   });
@@ -96,21 +141,21 @@ function bindEvents() {
     renderAll();
   });
 
-  els.board.addEventListener('click', (event) => {
-    const card = event.target.closest('.card');
-    if (!card) return;
-    const email = store.emails.find((item) => item.id === card.dataset.id);
-    if (email) openDrawer(email);
+  els.clearFilter.addEventListener('click', () => {
+    store.categoryFilter = null;
+    renderAll();
   });
 
-  els.board.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    const card = event.target.closest('.card');
-    if (!card) return;
-    event.preventDefault();
-    const email = store.emails.find((item) => item.id === card.dataset.id);
-    if (email) openDrawer(email);
+  els.filterChip.addEventListener('click', () => {
+    store.categoryFilter = null;
+    renderAll();
   });
+
+  els.sourceStream.addEventListener('click', handleEmailClick);
+  els.sourceStream.addEventListener('keydown', handleEmailKeydown);
+  els.requestList.addEventListener('click', handleEmailClick);
+  els.requestList.addEventListener('keydown', handleEmailKeydown);
+  els.flowCanvas.addEventListener('click', handleSubcatClick);
 
   els.closeDrawer.addEventListener('click', closeDrawer);
   els.backdrop.addEventListener('click', closeDrawer);
@@ -118,7 +163,7 @@ function bindEvents() {
     if (event.key === 'Escape') closeDrawer();
   });
 
-  document.querySelectorAll('.nav__item').forEach((item) => {
+  document.querySelectorAll('.topnav__item').forEach((item) => {
     item.addEventListener('click', () => {
       if (item.classList.contains('is-active')) return;
       showToast(`${item.dataset.nav} is coming in the next part.`, 'success');
@@ -129,16 +174,10 @@ function bindEvents() {
     els.notifyBtn.addEventListener('click', () => {
       const stats = effectiveStats();
       if (stats.highSeverity > 0) {
-        showToast(`${stats.highSeverity} high-severity emails need attention.`, 'alert');
+        showToast(`${stats.highSeverity} high-priority requests need attention.`, 'alert');
       } else {
         showToast('All caught up — no alerts right now.', 'success');
       }
-    });
-  }
-
-  if (els.workspaceBtn) {
-    els.workspaceBtn.addEventListener('click', () => {
-      showToast('Workspace switcher is coming next.', 'success');
     });
   }
 
@@ -149,6 +188,30 @@ function bindEvents() {
   }
 }
 
+function handleEmailClick(event) {
+  const node = event.target.closest('[data-id]');
+  if (!node) return;
+  const email = store.emails.find((item) => item.id === node.dataset.id);
+  if (email) openDrawer(email);
+}
+
+function handleEmailKeydown(event) {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  const node = event.target.closest('[data-id]');
+  if (!node) return;
+  event.preventDefault();
+  const email = store.emails.find((item) => item.id === node.dataset.id);
+  if (email) openDrawer(email);
+}
+
+function handleSubcatClick(event) {
+  const button = event.target.closest('.subcat');
+  if (!button) return;
+  const category = button.dataset.category;
+  store.categoryFilter = store.categoryFilter === category ? null : category;
+  renderAll();
+}
+
 async function loadState() {
   try {
     const response = await fetch('/api/state', { cache: 'no-store' });
@@ -156,7 +219,7 @@ async function loadState() {
     applySnapshot(await response.json());
   } catch (error) {
     setStreamState('offline', 'Server offline');
-    els.tickerText.textContent = 'Could not reach the server. Start it with cargo run, then reload.';
+    setLastRouteText('Could not reach the server. Start it with cargo run, then reload.');
   }
 }
 
@@ -181,7 +244,7 @@ function applySnapshot(snapshot) {
   updateStats();
   updateSimUI();
 
-  if (store.emails.length > 0) setTicker(store.emails[0], false);
+  if (store.emails.length > 0) setLastRoute(store.emails[0], false);
 }
 
 function connectStream() {
@@ -231,6 +294,7 @@ function connectStream() {
 function handleIncoming(payload) {
   const email = payload.email;
   store.stats = payload.stats || store.stats;
+  store.lastEmailId = email.id;
 
   if (!store.emails.some((item) => item.id === email.id)) {
     store.emails.unshift(email);
@@ -238,16 +302,16 @@ function handleIncoming(payload) {
   }
 
   updateStats();
-  setTicker(email, true);
+  setLastRoute(email, true);
+  renderAll();
 
-  if (store.search || store.reviewOnly) {
-    renderAll();
-  } else {
-    addCardIncremental(email);
-  }
+  const newId = email.id;
+  window.setTimeout(() => {
+    if (store.lastEmailId === newId) store.lastEmailId = null;
+  }, 1700);
 
   if (email.severity === 'high') {
-    showToast(`High severity · ${email.categoryLabel} from ${email.from.name}`, 'alert');
+    showToast(`High priority · ${email.categoryLabel} from ${email.from.name}`, 'alert');
   }
 }
 
@@ -291,31 +355,21 @@ function updateStats() {
   const stats = effectiveStats();
 
   setStatValue(els.statTotal, stats.total);
-  setStatValue(els.statComplaints, stats.complaints);
-  setStatValue(els.statPayments, stats.payments);
-  setStatValue(els.statReceipts, stats.receipts);
+  setStatValue(els.statHigh, stats.highSeverity);
+  setStatValue(els.statReview, stats.needsReview);
+  setStatValue(els.statConfidence, `${stats.avgConfidence}%`);
 
-  els.statTotalSub.textContent = `${stats.needsReview} need review`;
-  els.statComplaintsSub.textContent = 'Grouped by issue';
-  els.statPaymentsSub.textContent = 'Grouped by AOV';
-  els.statReceiptsSub.textContent = 'Invoices & refund docs';
+  if (els.hubRate) {
+    els.hubRate.textContent = stats.total ? `${stats.avgConfidence}% match` : 'Rules ready';
+  }
 
-  if (els.deltaComplaints) els.deltaComplaints.textContent = `${stats.highSeverity} high`;
-  if (els.deltaPayments) els.deltaPayments.textContent = `${stats.refunds} refunds`;
-  if (els.deltaReceipts) els.deltaReceipts.textContent = `${stats.avgConfidence}% match`;
-
-  if (els.usageValue) els.usageValue.textContent = String(stats.total);
-  if (els.usageBar) els.usageBar.style.width = `${Math.min(100, (stats.total / 300) * 100)}%`;
-  if (els.notifyDot) els.notifyDot.style.display = stats.highSeverity > 0 ? '' : 'none';
-
-  els.counts.complaints.textContent = String(stats.complaints);
-  els.counts.payments.textContent = String(stats.payments);
-  els.counts.receipts.textContent = String(stats.receipts);
-
-  updateAnalytics(stats);
+  if (els.notifyDot) {
+    els.notifyDot.style.display = stats.highSeverity > 0 ? 'block' : 'none';
+  }
 }
 
 function setStatValue(node, value) {
+  if (!node) return;
   const next = String(value ?? 0);
   if (node.textContent === next) return;
   node.textContent = next;
@@ -324,207 +378,77 @@ function setStatValue(node, value) {
   node.classList.add('bump');
 }
 
-function updateColumnCounts() {
-  for (const type of TYPE_ORDER) {
-    const count = store.emails.reduce((total, email) => total + (email.type === type ? 1 : 0), 0);
-    els.counts[type].textContent = String(count);
+function setLastRoute(email, flash) {
+  if (!email || !els.lastRoute) return;
+  const sender = (email.from && email.from.name) || 'Unknown sender';
+  els.lastRoute.innerHTML =
+    '<span class="pulse pulse--sm"></span> ' +
+    `${escapeHtml(email.typeLabel)} routed to ${escapeHtml(email.categoryLabel)} · ${escapeHtml(sender)}`;
+
+  if (flash) {
+    els.lastRoute.classList.remove('bump');
+    void els.lastRoute.offsetWidth;
+    els.lastRoute.classList.add('bump');
   }
 }
 
-/* ---------- Analytics ---------- */
-
-function updateAnalytics(stats) {
-  updateDonut(stats);
-  updateAovBars();
-  updateDriverBars();
-  updateSparklines();
+function setLastRouteText(text) {
+  if (!els.lastRoute) return;
+  els.lastRoute.textContent = text;
 }
 
-function updateDonut(stats) {
-  const total = stats.total || 0;
-  const parts = [
-    ['complaints', stats.complaints || 0, TYPE_COLORS.complaints],
-    ['payments', stats.payments || 0, TYPE_COLORS.payments],
-    ['receipts', stats.receipts || 0, TYPE_COLORS.receipts]
-  ];
+function updateSimUI() {
+  const running = Boolean(store.simulation.running);
+  els.toggleLabel.textContent = running ? 'Pause' : 'Resume';
+  els.toggleBtn.classList.toggle('is-paused', !running);
 
-  if (els.donutCenter) els.donutCenter.textContent = String(total);
-  if (els.donutPill) els.donutPill.textContent = total ? `${total} live` : 'Live';
+  document.querySelectorAll('.speed__btn').forEach((btn) => {
+    btn.classList.toggle('is-active', Number(btn.dataset.speed) === Number(store.simulation.speed));
+  });
 
-  const stops = [];
-  let cursor = 0;
-  for (const [, count, color] of parts) {
-    const pct = total ? (count / total) * 100 : 0;
-    if (pct <= 0) continue;
-    stops.push(`${color} ${cursor.toFixed(2)}% ${(cursor + pct).toFixed(2)}%`);
-    cursor += pct;
-  }
-
-  if (els.donut) {
-    els.donut.style.background = stops.length
-      ? `conic-gradient(from -90deg, ${stops.join(', ')})`
-      : 'conic-gradient(rgba(148, 163, 184, 0.18) 0% 100%)';
-  }
-
-  if (els.donutLegend) {
-    els.donutLegend.innerHTML = parts
-      .map(([key, count, color]) => {
-        const pct = total ? Math.round((count / total) * 100) : 0;
-        const label = key.charAt(0).toUpperCase() + key.slice(1);
-        return (
-          `<div class="legend__row">` +
-          `<span class="legend__dot" style="background:${color}"></span>` +
-          `<span>${label}</span>` +
-          `<strong>${count}</strong>` +
-          `<small>${pct}%</small>` +
-          `</div>`
-        );
-      })
-      .join('');
+  if (store.connected) {
+    setStreamState(running ? 'live' : 'paused', running ? 'Live' : 'Paused');
   }
 }
 
-function updateAovBars() {
-  if (!els.aovBars) return;
-  const relevant = store.emails.filter(
-    (email) => email.type === 'payments' || email.type === 'receipts'
-  );
-  const counts = AOV_ROWS.map(([key]) => relevant.filter((email) => email.aovBucket === key).length);
-  const max = Math.max(1, ...counts);
-
-  els.aovBars.innerHTML = AOV_ROWS.map(([, label], index) => {
-    const pct = Math.round((counts[index] / max) * 100);
-    return (
-      `<div class="bar-row">` +
-      `<span class="bar-row__label">${escapeHtml(label)}</span>` +
-      `<div class="bar-row__track"><span style="width:${pct}%"></span></div>` +
-      `<span class="bar-row__value">${counts[index]}</span>` +
-      `</div>`
-    );
-  }).join('');
+function setStreamState(state, label) {
+  if (!els.streamStatus) return;
+  els.streamStatus.dataset.state = state;
+  if (els.streamLabel) els.streamLabel.textContent = label;
 }
 
-function updateDriverBars() {
-  if (!els.driverBars) return;
-  const complaints = store.emails.filter((email) => email.type === 'complaints');
-  const counts = new Map();
-
-  for (const email of complaints) {
-    const label = email.categoryLabel || 'Other';
-    counts.set(label, (counts.get(label) || 0) + 1);
+async function postControl(payload) {
+  try {
+    const response = await fetch('/api/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) throw new Error('control request failed');
+    const simulation = await response.json();
+    store.simulation = simulation;
+    updateSimUI();
+    return simulation;
+  } catch (error) {
+    showToast('Could not reach the local server.', 'alert');
+    return null;
   }
-
-  const top = Array.from(counts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4);
-
-  if (top.length === 0) {
-    els.driverBars.innerHTML = '<div class="bars__empty">No complaints yet</div>';
-    return;
-  }
-
-  const max = Math.max(1, ...top.map(([, count]) => count));
-  els.driverBars.innerHTML = top
-    .map(([label, count]) => {
-      const pct = Math.round((count / max) * 100);
-      return (
-        `<div class="bar-row">` +
-        `<span class="bar-row__label">${escapeHtml(label)}</span>` +
-        `<div class="bar-row__track"><span style="width:${pct}%"></span></div>` +
-        `<span class="bar-row__value">${count}</span>` +
-        `</div>`
-      );
-    })
-    .join('');
-}
-
-function updateSparklines() {
-  const series = {
-    sparkTotal: sparklineFor(null),
-    sparkComplaints: sparklineFor('complaints'),
-    sparkPayments: sparklineFor('payments'),
-    sparkReceipts: sparklineFor('receipts')
-  };
-
-  for (const [id, points] of Object.entries(series)) {
-    const node = document.getElementById(id);
-    if (node) node.setAttribute('points', points);
-  }
-}
-
-function sparklineFor(type) {
-  const buckets = new Array(12).fill(0);
-  const now = Date.now();
-
-  for (const email of store.emails) {
-    if (type && email.type !== type) continue;
-    const ageMinutes = (now - new Date(email.receivedAt).getTime()) / 60000;
-    if (!Number.isFinite(ageMinutes) || ageMinutes < 0 || ageMinutes > 60) continue;
-    const index = 11 - Math.floor(ageMinutes / 5);
-    if (index >= 0 && index < 12) buckets[index] += 1;
-  }
-
-  const max = Math.max(1, ...buckets);
-  return buckets
-    .map((count, index) => {
-      const x = (index / 11) * 100;
-      const y = 27 - (count / max) * 22;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
 }
 
 /* ---------- Rendering ---------- */
 
 function renderAll() {
   const visible = store.emails.filter(matchesFilters);
-
-  for (const type of TYPE_ORDER) {
-    const body = els.bodies[type];
-    body.innerHTML = '';
-
-    const items = visible.filter((email) => email.type === type);
-    if (items.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'empty';
-      empty.textContent = store.search || store.reviewOnly
-        ? 'No matching emails in this lane.'
-        : 'Waiting for incoming emails…';
-      body.appendChild(empty);
-      continue;
-    }
-
-    const groups = new Map();
-    for (const email of items) {
-      const key = email.groupKey;
-      if (!groups.has(key)) {
-        groups.set(key, {
-          key,
-          label: email.groupLabel,
-          order: Number(email.groupOrder) || 0,
-          emails: []
-        });
-      }
-      groups.get(key).emails.push(email);
-    }
-
-    const sorted = Array.from(groups.values()).sort(
-      (a, b) => a.order - b.order || a.label.localeCompare(b.label)
-    );
-
-    for (const groupData of sorted) {
-      const group = createGroup(groupData.key, groupData.label, groupData.order, groupData.emails.length);
-      const cards = group.querySelector('.group__cards');
-      for (const email of groupData.emails) cards.appendChild(createCard(email));
-      body.appendChild(group);
-    }
-  }
-
-  updateColumnCounts();
+  renderSource(visible);
+  renderDestinations(visible);
+  renderRequests(visible);
+  renderFilterChip();
+  scheduleFlowDraw();
 }
 
 function matchesFilters(email) {
   if (store.reviewOnly && !email.review) return false;
+  if (store.categoryFilter && email.categoryLabel !== store.categoryFilter) return false;
   if (!store.search) return true;
   return searchIndex(email).includes(store.search);
 }
@@ -553,158 +477,258 @@ function searchIndex(email) {
   return email.__searchIndex;
 }
 
-function createGroup(key, label, order, count) {
-  const group = document.createElement('section');
-  group.className = 'group';
-  group.dataset.key = key;
-  group.dataset.order = String(order);
+function renderSource(visible) {
+  if (!els.sourceStream) return;
+  const items = visible.slice(0, 9);
+  els.sourceCount.textContent = String(visible.length);
 
-  const head = document.createElement('div');
-  head.className = 'group__head';
-  head.innerHTML =
-    '<span class="group__dot"></span>' +
-    `<span class="group__label">${escapeHtml(label)}</span>` +
-    '<span class="group__line"></span>' +
-    `<span class="group__count">${count}</span>`;
-
-  const cards = document.createElement('div');
-  cards.className = 'group__cards';
-
-  group.append(head, cards);
-  return group;
-}
-
-function createCard(email) {
-  const card = document.createElement('article');
-  card.className = 'card';
-  card.dataset.id = email.id;
-  card.dataset.type = email.type;
-  card.tabIndex = 0;
-  card.setAttribute('role', 'button');
-  card.setAttribute('aria-label', `${email.typeLabel}: ${email.subject}`);
-
-  const hue = hueFor((email.from && email.from.name) || '');
-  const initials = initialsFor((email.from && email.from.name) || '');
-  const tags = (email.tags || []).map((tag) => tagMarkup(tag)).join('');
-
-  card.innerHTML = `
-    <div class="card__top">
-      <span class="avatar" style="background:${avatarGradient(hue)}">${escapeHtml(initials)}</span>
-      <div class="who">
-        <strong>${escapeHtml((email.from && email.from.name) || 'Unknown sender')}</strong>
-        <span>${escapeHtml((email.from && email.from.email) || '')}</span>
-      </div>
-      <div class="card__meta">
-        <time class="card__time" data-time="${escapeHtml(email.receivedAt)}">${relativeTime(email.receivedAt)}</time>
-        <span class="card__conf${email.review ? ' is-review' : ''}">${
-          email.review ? 'Review' : `${email.confidencePct}%`
-        }</span>
-      </div>
-    </div>
-    <h3 class="card__subject">${escapeHtml(email.subject)}</h3>
-    <p class="card__snippet">${escapeHtml(email.summary || '')}</p>
-    <div class="card__tags">${tags}</div>
-  `;
-
-  return card;
-}
-
-function addCardIncremental(email) {
-  const body = els.bodies[email.type];
-  if (!body) return;
-
-  const empty = body.querySelector('.empty');
-  if (empty) empty.remove();
-
-  let group = findGroup(body, email.groupKey);
-  if (!group) {
-    group = createGroup(email.groupKey, email.groupLabel, email.groupOrder, 0);
-    insertGroup(body, group, email.groupOrder);
+  if (items.length === 0) {
+    els.sourceStream.innerHTML = '<div class="source-empty">Waiting for matching requests…</div>';
+    return;
   }
 
-  const cards = group.querySelector('.group__cards');
-  const card = createCard(email);
-  card.classList.add('is-new');
-  cards.prepend(card);
-  window.setTimeout(() => card.classList.remove('is-new'), 1300);
-
-  updateGroupCount(group, email.type, email.groupKey);
-  updateColumnCounts();
+  els.sourceStream.innerHTML = items.map(sourceCardMarkup).join('');
 }
 
-function findGroup(body, key) {
-  return Array.from(body.querySelectorAll('.group')).find((group) => group.dataset.key === key) || null;
-}
+function sourceCardMarkup(email) {
+  const name = (email.from && email.from.name) || 'Unknown sender';
+  const hue = hueFor(name);
+  const initials = initialsFor(name);
+  const isNew = email.id === store.lastEmailId ? ' is-new' : '';
+  const time = relativeTime(email.receivedAt);
 
-function insertGroup(body, group, order) {
-  const groups = Array.from(body.querySelectorAll('.group'));
-  const next = groups.find((item) => Number(item.dataset.order) > Number(order));
-  if (next) body.insertBefore(group, next);
-  else body.appendChild(group);
-}
-
-function updateGroupCount(group, type, key) {
-  const count = store.emails.reduce(
-    (total, email) => total + (email.type === type && email.groupKey === key ? 1 : 0),
-    0
+  return (
+    `<button class="source-card${isNew}" type="button" data-id="${escapeHtml(email.id)}" data-type="${escapeHtml(email.type)}">` +
+    `<span class="avatar" style="background:${avatarGradient(hue)}">${escapeHtml(initials)}</span>` +
+    '<span class="source-card__body">' +
+    `<strong>${escapeHtml(email.subject)}</strong>` +
+    `<span>${escapeHtml(name)} · ${escapeHtml(email.categoryLabel)}</span>` +
+    '</span>' +
+    '<span class="source-card__meta">' +
+    `<time class="js-time" data-time="${escapeHtml(email.receivedAt)}">${escapeHtml(time)}</time>` +
+    '<span class="source-card__dot"></span>' +
+    '</span>' +
+    '</button>'
   );
-  const node = group.querySelector('.group__count');
-  if (node) node.textContent = String(count);
 }
 
-/* ---------- Ticker, stream state, controls ---------- */
+function renderDestinations(visible) {
+  for (const type of TYPE_ORDER) {
+    const items = visible.filter((email) => email.type === type);
+    const counts = new Map();
 
-function setTicker(email, flash) {
-  if (!email) return;
-  els.tickerText.textContent = `${email.typeLabel} sorted → ${email.categoryLabel} · ${email.from.name}`;
+    for (const email of items) {
+      const label = email.categoryLabel || 'Other';
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
 
-  const date = new Date(email.receivedAt);
-  els.tickerTime.textContent = Number.isNaN(date.getTime())
-    ? '--:--'
-    : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const labels = getSubcategories(type, counts);
+    const max = Math.max(1, ...labels.map((label) => counts.get(label) || 0));
+    const total = items.length;
 
-  if (flash) {
-    els.ticker.classList.remove('is-flash');
-    void els.ticker.offsetWidth;
-    els.ticker.classList.add('is-flash');
+    if (els.counts[type]) els.counts[type].textContent = String(total);
+    if (!els.destBodies[type]) continue;
+
+    els.destBodies[type].innerHTML = labels
+      .map((label) => {
+        const count = counts.get(label) || 0;
+        const width = count > 0 ? Math.max(6, Math.round((count / max) * 100)) : 0;
+        const active = store.categoryFilter === label ? ' is-active' : '';
+        const empty = count === 0 ? ' is-empty' : '';
+        const isNew =
+          store.lastEmailId &&
+          items.some((email) => email.id === store.lastEmailId && email.categoryLabel === label)
+            ? ' is-new'
+            : '';
+
+        return (
+          `<button class="subcat${active}${empty}${isNew}" type="button" data-type="${escapeHtml(type)}" data-category="${escapeHtml(label)}" style="--w:${width}%">` +
+          '<span class="subcat__dot"></span>' +
+          `<span class="subcat__label">${escapeHtml(label)}</span>` +
+          `<span class="subcat__count">${count}</span>` +
+          '<span class="subcat__bar"><span></span></span>' +
+          '</button>'
+        );
+      })
+      .join('');
   }
 }
 
-function setStreamState(state, label) {
-  els.streamStatus.dataset.state = state;
-  els.streamLabel.textContent = label;
+function getSubcategories(type, counts) {
+  const known = SUB_CATEGORIES[type] || [];
+  const extra = Array.from(counts.keys())
+    .filter((label) => !known.includes(label))
+    .sort((a, b) => a.localeCompare(b));
+  return [...known, ...extra];
 }
 
-function updateSimUI() {
-  const running = Boolean(store.simulation.running);
-  els.toggleLabel.textContent = running ? 'Pause' : 'Resume';
-  els.toggleBtn.classList.toggle('is-paused', !running);
+function renderRequests(visible) {
+  if (!els.requestList) return;
+  const items = visible.slice(0, 14);
 
-  document.querySelectorAll('.speed__btn').forEach((btn) => {
-    btn.classList.toggle('is-active', Number(btn.dataset.speed) === Number(store.simulation.speed));
-  });
+  if (visible.length === 0) {
+    els.resultCount.textContent = 'No requests match this view';
+    els.requestList.innerHTML =
+      '<div class="request-empty">Nothing here yet. Clear the filters or wait for the next request.</div>';
+    return;
+  }
 
-  if (store.connected) {
-    setStreamState(running ? 'live' : 'paused', running ? 'Live stream' : 'Paused');
+  els.resultCount.textContent =
+    `${visible.length} request${visible.length === 1 ? '' : 's'} · showing latest ${items.length}`;
+  els.requestList.innerHTML = items.map(requestRowMarkup).join('');
+}
+
+function requestRowMarkup(email) {
+  const name = (email.from && email.from.name) || 'Unknown sender';
+  const senderEmail = (email.from && email.from.email) || '';
+  const hue = hueFor(name);
+  const initials = initialsFor(name);
+  const amount = (email.context && email.context.amountText) || '—';
+  const isNew = email.id === store.lastEmailId ? ' is-new' : '';
+  const time = relativeTime(email.receivedAt);
+  const confidence = email.review ? 'Review' : `${email.confidencePct}%`;
+
+  return (
+    `<button class="request-row${isNew}" type="button" data-id="${escapeHtml(email.id)}" data-type="${escapeHtml(email.type)}">` +
+    '<span class="request-row__sender">' +
+    `<span class="avatar" style="background:${avatarGradient(hue)}">${escapeHtml(initials)}</span>` +
+    `<span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(senderEmail)}</small></span>` +
+    '</span>' +
+    '<span class="request-row__main">' +
+    `<strong>${escapeHtml(email.subject)}</strong>` +
+    `<span>${escapeHtml(email.summary || '')}</span>` +
+    '</span>' +
+    '<span class="request-row__route">' +
+    `<span class="type-pill type-pill--${escapeHtml(email.type)}">${escapeHtml(email.typeLabel)}</span>` +
+    `<span class="route-label">${escapeHtml(email.categoryLabel)}</span>` +
+    '</span>' +
+    `<span class="request-row__value">${escapeHtml(amount)}</span>` +
+    `<span class="request-row__time js-time" data-time="${escapeHtml(email.receivedAt)}">${escapeHtml(time)}</span>` +
+    '<span class="request-row__conf">' +
+    `<span class="conf-pill${email.review ? ' is-review' : ''}">${escapeHtml(confidence)}</span>` +
+    '</span>' +
+    '</button>'
+  );
+}
+
+function renderFilterChip() {
+  if (!els.filterChip) return;
+  if (store.categoryFilter) {
+    els.filterChip.hidden = false;
+    els.filterLabel.textContent = store.categoryFilter;
+  } else {
+    els.filterChip.hidden = true;
   }
 }
 
-async function postControl(payload) {
-  try {
-    const response = await fetch('/api/control', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!response.ok) throw new Error('control request failed');
-    const simulation = await response.json();
-    store.simulation = simulation;
-    updateSimUI();
-    return simulation;
-  } catch (error) {
-    showToast('Could not reach the local server.', 'alert');
-    return null;
+/* ---------- Flow lines ---------- */
+
+function scheduleFlowDraw() {
+  if (flowRaf) window.cancelAnimationFrame(flowRaf);
+  flowRaf = window.requestAnimationFrame(drawFlowLines);
+}
+
+function drawFlowLines() {
+  flowRaf = null;
+  if (!els.flowCanvas || !els.flowLines || !els.flowLayer) return;
+
+  const canvas = els.flowCanvas;
+  const svg = els.flowLines;
+  if (window.getComputedStyle(svg).display === 'none') {
+    els.flowLayer.innerHTML = '';
+    return;
   }
+
+  const canvasRect = canvas.getBoundingClientRect();
+  if (canvasRect.width < 20 || canvasRect.height < 20) return;
+
+  const width = canvasRect.width;
+  const height = canvasRect.height;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+  const relative = (node) => {
+    const rect = node.getBoundingClientRect();
+    return {
+      left: rect.left - canvasRect.left,
+      right: rect.right - canvasRect.left,
+      top: rect.top - canvasRect.top,
+      bottom: rect.bottom - canvasRect.top,
+      width: rect.width,
+      height: rect.height,
+      cx: rect.left - canvasRect.left + rect.width / 2,
+      cy: rect.top - canvasRect.top + rect.height / 2
+    };
+  };
+
+  if (!els.flowSource || !els.flowHub) return;
+
+  const source = relative(els.flowSource);
+  const hub = relative(els.flowHub);
+  const parts = [];
+
+  let destinationTop = Infinity;
+  for (const type of TYPE_ORDER) {
+    if (els.destHeads[type]) {
+      destinationTop = Math.min(destinationTop, relative(els.destHeads[type]).top);
+    }
+  }
+
+  const sx = source.right - 2;
+  const sy = source.cy;
+  const hx = hub.left + 4;
+  const riserX = source.right + 18;
+  const mainRail = Math.min(hub.cy + 24, destinationTop - 18);
+  const railY = Math.min(hub.cy + 24, destinationTop - 18);
+
+  parts.push(
+    `<path class="flow-path flow-path--main" d="M ${sx} ${sy} C ${sx + 18} ${sy}, ${riserX} ${sy - 30}, ${riserX} ${sy - 60} L ${riserX} ${mainRail} L ${hx} ${mainRail}" />`
+  );
+
+  const hubBottomX = hub.cx;
+  const hubBottomY = hub.bottom;
+
+  for (const type of TYPE_ORDER) {
+    const destination = els.destinations[type];
+    const head = els.destHeads[type];
+    const body = els.destBodies[type];
+    if (!destination || !head || !body) continue;
+
+    const dest = relative(destination);
+    const headRect = relative(head);
+    const rows = Array.from(body.querySelectorAll('.subcat'));
+    if (rows.length === 0) continue;
+
+    const trunkX = dest.left - 13;
+    const headerY = headRect.cy;
+    const lastRow = relative(rows[rows.length - 1]);
+    const lastY = lastRow.cy;
+
+    parts.push(
+      `<path class="flow-path flow-path--${type}" d="M ${hubBottomX} ${hubBottomY} C ${hubBottomX} ${railY}, ${trunkX} ${railY}, ${trunkX} ${railY + 4} L ${trunkX} ${lastY}" />`
+    );
+
+    for (const row of rows) {
+      const rowRect = relative(row);
+      const empty = row.classList.contains('is-empty');
+      const rowX = rowRect.left;
+      const rowY = rowRect.cy;
+
+      parts.push(
+        `<path class="flow-branch flow-branch--${type}${empty ? ' is-empty' : ''}" d="M ${trunkX} ${rowY} C ${trunkX + 7} ${rowY}, ${rowX - 7} ${rowY}, ${rowX} ${rowY}" />`
+      );
+      parts.push(
+        `<circle class="flow-node flow-node--${type}${empty ? ' is-empty' : ''}" cx="${rowX}" cy="${rowY}" r="2" />`
+      );
+    }
+
+    if (headerY < railY) {
+      parts.push(
+        `<path class="flow-branch flow-branch--${type}" d="M ${trunkX} ${headerY} L ${trunkX} ${railY}" />`
+      );
+    }
+  }
+
+  els.flowLayer.innerHTML = parts.join('');
 }
 
 /* ---------- Drawer ---------- */
@@ -713,22 +737,20 @@ function openDrawer(email) {
   store.selectedId = email.id;
 
   els.drawerType.textContent = email.typeLabel;
-  els.drawerType.dataset.type = email.type;
   els.drawerType.className = 'drawer__type';
   els.drawerType.dataset.type = email.type;
 
   els.drawerSubject.textContent = email.subject;
 
-  const hue = hueFor((email.from && email.from.name) || '');
-  els.drawerAvatar.textContent = initialsFor((email.from && email.from.name) || '');
+  const name = (email.from && email.from.name) || 'Unknown sender';
+  const hue = hueFor(name);
+  els.drawerAvatar.textContent = initialsFor(name);
   els.drawerAvatar.style.background = avatarGradient(hue);
-  els.drawerName.textContent = (email.from && email.from.name) || 'Unknown sender';
+  els.drawerName.textContent = name;
   els.drawerEmail.textContent = (email.from && email.from.email) || '';
 
   const received = new Date(email.receivedAt);
-  els.drawerTime.textContent = Number.isNaN(received.getTime())
-    ? ''
-    : received.toLocaleString();
+  els.drawerTime.textContent = Number.isNaN(received.getTime()) ? '' : received.toLocaleString();
 
   els.drawerConfidence.textContent = `${email.confidencePct}%`;
   els.drawerBar.style.width = `${email.confidencePct}%`;
@@ -786,7 +808,15 @@ function renderDrawerGrid(email) {
   }
 }
 
-/* ---------- Small helpers ---------- */
+/* ---------- Helpers ---------- */
+
+function clearFilters() {
+  store.search = '';
+  store.reviewOnly = false;
+  store.categoryFilter = null;
+  if (els.searchInput) els.searchInput.value = '';
+  if (els.reviewOnly) els.reviewOnly.checked = false;
+}
 
 function relativeTime(iso) {
   const time = new Date(iso).getTime();
@@ -801,7 +831,7 @@ function relativeTime(iso) {
 }
 
 function updateRelativeTimes() {
-  document.querySelectorAll('.card__time[data-time]').forEach((node) => {
+  document.querySelectorAll('.js-time[data-time]').forEach((node) => {
     node.textContent = relativeTime(node.dataset.time);
   });
 }
@@ -815,17 +845,19 @@ function hueFor(name) {
 }
 
 function avatarGradient(hue) {
-  return `linear-gradient(135deg, hsl(${hue} 85% 78%), hsl(${(hue + 30) % 360} 75% 62%))`;
+  return `linear-gradient(135deg, hsl(${hue} 85% 82%), hsl(${(hue + 32) % 360} 78% 70%))`;
 }
 
 function initialsFor(name) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part.charAt(0))
-    .join('')
-    .toUpperCase() || '?';
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part.charAt(0))
+      .join('')
+      .toUpperCase() || '?'
+  );
 }
 
 const INR = new Intl.NumberFormat('en-IN');
@@ -840,16 +872,6 @@ function titleCase(value) {
   return String(value)
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
-function tagMarkup(tag) {
-  let className = 'tag';
-  if (tag === 'High') className += ' tag--high';
-  else if (tag === 'Medium') className += ' tag--medium';
-  else if (tag === 'Low') className += ' tag--low';
-  else if (/refund/i.test(tag)) className += ' tag--refund';
-  else if (/review/i.test(tag)) className += ' tag--review';
-  return `<span class="${className}">${escapeHtml(tag)}</span>`;
 }
 
 const ESCAPES = {
