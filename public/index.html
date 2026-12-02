@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inbox Triage — Live Email Routing</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar__scroll">
+        <a class="brand" href="#" aria-label="Inbox Triage home">
+          <span class="brand__mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="5.5" width="17" height="13" rx="2.2"></rect>
+              <path d="m4.5 7 7.5 5.5L19.5 7"></path>
+            </svg>
+          </span>
+          <span class="brand__text">
+            <strong>Inbox Triage</strong>
+            <span>Revenue inbox OS</span>
+          </span>
+        </a>
+
+        <button class="workspace" id="workspaceBtn" type="button">
+          <span class="workspace__avatar">AC</span>
+          <span class="workspace__meta">
+            <strong>Acme Commerce</strong>
+            <small>Pro workspace</small>
+          </span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+
+        <div class="sidebar__label">Workspace</div>
+        <nav class="nav" aria-label="Primary navigation">
+          <button class="nav__item is-active" type="button" data-nav="Live triage">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 5.5h16v13H4z"></path>
+              <path d="M4 13h4l1.5 2h5L16 13h4"></path>
+            </svg>
+            <span>Live triage</span>
+            <span class="nav__badge">Live</span>
+          </button>
+          <button class="nav__item" type="button" data-nav="Analytics">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 20V10M12 20V4M19 20v-7"></path>
+            </svg>
+            <span>Analytics</span>
+          </button>
+          <button class="nav__item" type="button" data-nav="Routing rules">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path>
+              <circle cx="16" cy="7" r="2"></circle>
+              <circle cx="10" cy="17" r="2"></circle>
+            </svg>
+            <span>Routing rules</span>
+          </button>
+          <button class="nav__item" type="button" data-nav="Customers">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="9" cy="8" r="3"></circle>
+              <path d="M3.5 20a5.5 5.5 0 0 1 11 0"></path>
+              <path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 20a5.5 5.5 0 0 0-2-4.3"></path>
+            </svg>
+            <span>Customers</span>
+          </button>
+          <button class="nav__item" type="button" data-nav="Integrations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0V7Z"></path>
+              <path d="M12 16v5"></path>
+            </svg>
+            <span>Integrations</span>
+          </button>
+        </nav>
+
+        <div class="sidebar__label">Session</div>
+        <div class="usage">
+          <div class="usage__row">
+            <span>Emails processed</span>
+            <strong id="usageValue">0</strong>
+          </div>
+          <div class="usage__track"><span id="usageBar"></span></div>
+          <p>Rule-based engine · 300 email buffer</p>
+        </div>
+      </div>
+
+      <div class="sidebar__footer">
+        <div class="user-card">
+          <span class="avatar" id="sidebarAvatar">AD</span>
+          <span class="user-card__meta">
+            <strong>Admin</strong>
+            <small>Owner</small>
+          </span>
+          <button class="icon-btn icon-btn--sm" id="settingsBtn" type="button" aria-label="Workspace settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="page-head">
+        <div class="page-head__left">
+          <div class="mobile-brand">
+            <span class="brand__mark brand__mark--sm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3.5" y="5.5" width="17" height="13" rx="2.2"></rect>
+                <path d="m4.5 7 7.5 5.5L19.5 7"></path>
+              </svg>
+            </span>
+            <span>Inbox Triage</span>
+          </div>
+          <div class="breadcrumb">
+            <span>Workspace</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m9 6 6 6-6 6"></path>
+            </svg>
+            <span class="is-current">Live triage</span>
+          </div>
+          <div class="page-head__title">
+            <h1>Live inbox triage</h1>
+            <span class="env-pill"><span class="env-dot"></span>Production</span>
+          </div>
+          <p>Every incoming email is classified and routed in real time.</p>
+        </div>
+
+        <div class="page-head__right">
+          <div class="stream-status" id="streamStatus" data-state="live">
+            <span class="pulse"></span>
+            <span id="streamLabel">Live stream</span>
+          </div>
+          <button class="icon-btn" id="notifyBtn" type="button" aria-label="Notifications">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9Z"></path>
+              <path d="M10 20a2 2 0 0 0 4 0"></path>
+            </svg>
+            <span class="notify-dot" id="notifyDot"></span>
+          </button>
+          <div class="account">
+            <span class="avatar" id="accountAvatar">AD</span>
+            <span class="account__meta">
+              <strong>Admin</strong>
+              <small>Owner</small>
+            </span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6"></path>
+            </svg>
+          </div>
+        </div>
+      </header>
+
+      <section class="kpis" aria-label="Key metrics">
+        <article class="stat stat--total">
+          <div class="stat__top">
+            <span class="stat__label">Total processed</span>
+            <span class="stat__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m12 3 9 5-9 5-9-5 9-5Z"></path>
+                <path d="m3 12 9 5 9-5"></path>
+                <path d="m3 16 9 5 9-5"></path>
+              </svg>
+            </span>
+          </div>
+          <div class="stat__value-row">
+            <strong class="stat__value" id="statTotal">0</strong>
+            <span class="stat__delta">Live</span>
+          </div>
+          <div class="stat__bottom">
+            <span class="stat__sub" id="statTotalSub">0 need review</span>
+            <svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+              <polyline class="spark__line" id="sparkTotal" points=""></polyline>
+            </svg>
+          </div>
+        </article>
+
+        <article class="stat stat--complaints">
+          <div class="stat__top">
+            <span class="stat__label">Complaints</span>
+            <span class="stat__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 2.8 20h18.4L12 3Z"></path>
+                <path d="M12 9v5"></path>
+                <path d="M12 17h.01"></path>
+              </svg>
+            </span>
+          </div>
+          <div class="stat__value-row">
+            <strong class="stat__value" id="statComplaints">0</strong>
+            <span class="stat__delta" id="deltaComplaints">0 high</span>
+          </div>
+          <div class="stat__bottom">
+            <span class="stat__sub" id="statComplaintsSub">Grouped by issue</span>
+            <svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+              <polyline class="spark__line" id="sparkComplaints" points=""></polyline>
+            </svg>
+          </div>
+        </article>
+
+        <article class="stat stat--payments">
+          <div class="stat__top">
+            <span class="stat__label">Payments</span>
+            <span class="stat__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2.5" y="5" width="19" height="14" rx="2.6"></rect>
+                <path d="M2.5 10h19"></path>
+              </svg>
+            </span>
+          </div>
+          <div class="stat__value-row">
+            <strong class="stat__value" id="statPayments">0</strong>
+            <span class="stat__delta" id="deltaPayments">0 refunds</span>
+          </div>
+          <div class="stat__bottom">
+            <span class="stat__sub" id="statPaymentsSub">Grouped by AOV</span>
+            <svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+              <polyline class="spark__line" id="sparkPayments" points=""></polyline>
+            </svg>
+          </div>
+        </article>
+
+        <article class="stat stat--receipts">
+          <div class="stat__top">
+            <span class="stat__label">Receipts</span>
+            <span class="stat__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 2.5h9l4 4V21.5H6z"></path>
+                <path d="M15 2.5v4h4"></path>
+                <path d="M9 12h6M9 16h6"></path>
+              </svg>
+            </span>
+          </div>
+          <div class="stat__value-row">
+            <strong class="stat__value" id="statReceipts">0</strong>
+            <span class="stat__delta" id="deltaReceipts">0% match</span>
+          </div>
+          <div class="stat__bottom">
+            <span class="stat__sub" id="statReceiptsSub">Invoices &amp; refund docs</span>
+            <svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+              <polyline class="spark__line" id="sparkReceipts" points=""></polyline>
+            </svg>
+          </div>
+        </article>
+      </section>
+
+      <section class="overview" aria-label="Routing insights">
+        <article class="panel panel--donut">
+          <div class="panel__head">
+            <div>
+              <h2>Volume mix</h2>
+              <p>Live routing split</p>
+            </div>
+            <span class="panel__pill" id="donutPill">—</span>
+          </div>
+          <div class="panel__body panel__body--donut">
+            <div class="donut-wrap">
+              <div class="donut" id="donut"></div>
+              <div class="donut__center">
+                <strong id="donutCenter">0</strong>
+                <span>emails</span>
+              </div>
+            </div>
+            <div class="legend" id="donutLegend"></div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel__head">
+            <div>
+              <h2>AOV distribution</h2>
+              <p>Payments &amp; receipts</p>
+            </div>
+            <span class="panel__pill">AOV</span>
+          </div>
+          <div class="bars" id="aovBars"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel__head">
+            <div>
+              <h2>Top complaint drivers</h2>
+              <p>What customers raise</p>
+            </div>
+            <span class="panel__pill">Top 4</span>
+          </div>
+          <div class="bars bars--drivers" id="driverBars"></div>
+        </article>
+      </section>
+
+      <section class="controlbar">
+        <div class="ticker" id="ticker">
+          <span class="ticker__badge"><span class="pulse pulse--sm"></span> Live feed</span>
+          <span class="ticker__text" id="tickerText">Connecting to the email stream…</span>
+          <span class="ticker__time" id="tickerTime">--:--</span>
+        </div>
+
+        <div class="controls">
+          <button class="btn btn--primary" id="toggleBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <path d="M9 5v14M15 5v14"></path>
+            </svg>
+            <span id="toggleLabel">Pause</span>
+          </button>
+
+          <div class="speed" role="group" aria-label="Stream speed">
+            <button class="speed__btn is-active" data-speed="1" type="button">1x</button>
+            <button class="speed__btn" data-speed="2" type="button">2x</button>
+            <button class="speed__btn" data-speed="4" type="button">4x</button>
+          </div>
+
+          <button class="btn" id="burstBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"></path>
+            </svg>
+            Burst +5
+          </button>
+
+          <button class="btn btn--ghost" id="resetBtn" type="button">Reset</button>
+        </div>
+      </section>
+
+      <section class="toolbar">
+        <label class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5"></circle>
+            <path d="m16 16 4 4"></path>
+          </svg>
+          <input id="searchInput" type="search" placeholder="Search sender, subject, category, amount…" autocomplete="off" />
+        </label>
+
+        <label class="toggle">
+          <input type="checkbox" id="reviewOnly" />
+          <span class="toggle__track"><span class="toggle__thumb"></span></span>
+          Needs review only
+        </label>
+
+        <span class="toolbar__note">
+          <span class="toolbar__dot"></span>
+          Rule-based classifier · Clef / LLM ready
+        </span>
+      </section>
+
+      <section class="board" id="board">
+        <section class="column" data-type="complaints" aria-labelledby="titleComplaints">
+          <header class="column__head">
+            <span class="column__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 2.8 20h18.4L12 3Z"></path>
+                <path d="M12 9v5"></path>
+                <path d="M12 17h.01"></path>
+              </svg>
+            </span>
+            <div class="column__titles">
+              <h2 id="titleComplaints">Complaints</h2>
+              <p>Grouped by issue type</p>
+            </div>
+            <span class="column__count" id="countComplaints">0</span>
+          </header>
+          <div class="column__body" id="bodyComplaints">
+            <div class="empty">Waiting for incoming emails…</div>
+          </div>
+        </section>
+
+        <section class="column" data-type="payments" aria-labelledby="titlePayments">
+          <header class="column__head">
+            <span class="column__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2.5" y="5" width="19" height="14" rx="2.6"></rect>
+                <path d="M2.5 10h19"></path>
+              </svg>
+            </span>
+            <div class="column__titles">
+              <h2 id="titlePayments">Payments</h2>
+              <p>Grouped by AOV bucket</p>
+            </div>
+            <span class="column__count" id="countPayments">0</span>
+          </header>
+          <div class="column__body" id="bodyPayments">
+            <div class="empty">Waiting for incoming emails…</div>
+          </div>
+        </section>
+
+        <section class="column" data-type="receipts" aria-labelledby="titleReceipts">
+          <header class="column__head">
+            <span class="column__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 2.5h9l4 4V21.5H6z"></path>
+                <path d="M15 2.5v4h4"></path>
+                <path d="M9 12h6M9 16h6"></path>
+              </svg>
+            </span>
+            <div class="column__titles">
+              <h2 id="titleReceipts">Receipts</h2>
+              <p>Grouped by AOV bucket</p>
+            </div>
+            <span class="column__count" id="countReceipts">0</span>
+          </header>
+          <div class="column__body" id="bodyReceipts">
+            <div class="empty">Waiting for incoming emails…</div>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+
+  <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Email detail">
+    <div class="drawer__head">
+      <span class="drawer__type" id="drawerType">Complaint</span>
+      <button class="icon-btn" id="closeDrawer" type="button" aria-label="Close detail">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18"></path>
+        </svg>
+      </button>
+    </div>
+
+    <h2 class="drawer__subject" id="drawerSubject"></h2>
+
+    <div class="drawer__sender">
+      <span class="avatar" id="drawerAvatar"></span>
+      <div class="drawer__who">
+        <strong id="drawerName"></strong>
+        <span id="drawerEmail"></span>
+      </div>
+      <time id="drawerTime"></time>
+    </div>
+
+    <div class="drawer__confidence">
+      <div class="drawer__confidence-top">
+        <span>Classifier confidence</span>
+        <strong id="drawerConfidence">—</strong>
+      </div>
+      <div class="confidence"><span id="drawerBar"></span></div>
+    </div>
+
+    <div class="drawer__body" id="drawerBody"></div>
+
+    <div class="drawer__section-title">Routing breakdown</div>
+    <div class="drawer__grid" id="drawerGrid"></div>
+
+    <div class="drawer__note">Rule-based preview. Swap in Clef / LLM keys later without changing this UI.</div>
+  </aside>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
